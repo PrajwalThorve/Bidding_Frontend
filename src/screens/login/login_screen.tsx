@@ -1,4 +1,4 @@
-// Login.tsx - FINAL (Dealer validation + Centered Logo + Curved Card)
+// Login.tsx - FINAL (Dealer validation + Centered Logo + Curved Card + WebSocket Fix)
 
 import React, {useState} from 'react';
 import {
@@ -116,7 +116,7 @@ const Login = () => {
     try {
       setLoading(true);
       const response = await fetch(
-        'https://caryanamindia.prodchunca.in.net/jwt/login',
+        'http://192.168.1.26:8086/jwt/login',
         {
           method: 'POST',
           headers: {
@@ -165,18 +165,19 @@ const Login = () => {
         console.log('User ID:', userId);
         console.log('Dealer ID:', dealerId);
 
-        // Always store auth data and connect WebSocket
-        await storeAuthData(token, userId, userEmail, dealerId, decodedToken);
-        connectWebSocket(token);
-
-        // 🔒 Check dealer access
+        // 🔒 Check dealer access FIRST
         if (!dealerId) {
           Alert.alert('Access Denied', 'You are not a dealer. Only dealers can log in.');
           setLoading(false);
           return;
         }
 
-        // ✅ Dealer can continue to Home
+        // ✅ Store auth data for dealer
+        await storeAuthData(token, userId, userEmail, dealerId, decodedToken);
+        
+        
+
+        // ✅ Show success and navigate
         Alert.alert('Success', 'Login Successful! Connecting to live bids...');
         setTimeout(() => {
           navigation.navigate('Home', {
@@ -198,6 +199,7 @@ const Login = () => {
         Alert.alert('Login Failed', errorMessage);
       }
     } catch (error) {
+      console.error('❌ Login error:', error);
       Alert.alert(
         'Connection Error',
         'Unable to connect to server. Please check your internet connection.',

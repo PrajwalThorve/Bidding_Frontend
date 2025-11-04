@@ -1,4 +1,4 @@
-// HomeScreen.tsx - FINAL OPTIMIZED VERSION (Bid Loading Fixed) + LOGO INSTEAD OF PROFILE + LOCATION REMOVED
+// HomeScreen.tsx - FINAL VERSION WITH WEBSOCKET INTEGRATION
 import React, {useState, useEffect, useRef, useCallback} from 'react';
 import {
   View,
@@ -106,8 +106,6 @@ const HomeScreen: React.FC = () => {
   const [bidAmounts, setBidAmounts] = useState<{[bidCarId: string]: string}>({});
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [showLowBalanceWarning, setShowLowBalanceWarning] = useState(true);
-
-  // NEW: Cache price when opening bid modal
   const [bidModalPriceCache, setBidModalPriceCache] = useState<{[bidCarId: string]: number}>({});
 
   const bidInitializedRef = useRef<string | null>(null);
@@ -118,6 +116,7 @@ const HomeScreen: React.FC = () => {
   const routeParams = route.params;
   const {
     liveCars,
+    bidUpdates,
     getLiveCars,
     connectWebSocket,
     isConnected,
@@ -243,6 +242,28 @@ const HomeScreen: React.FC = () => {
     if (hasNewCars) setCarAuctionTimes(newAuctionTimes);
   }, [liveCars, carAuctionTimes, parseDateTime]);
 
+  // === LISTEN TO BID UPDATES FROM WEBSOCKET ===
+  useEffect(() => {
+    if (bidUpdates.length > 0) {
+      const latestBid = bidUpdates[0];
+      console.log('🔔 New bid update:', latestBid);
+      
+      setLivePrices(prev => ({
+        ...prev,
+        [latestBid.bidCarId]: {
+          price: latestBid.amount,
+          remainingTime: prev[latestBid.bidCarId]?.remainingTime || '',
+          timeLeft: prev[latestBid.bidCarId]?.timeLeft || '',
+        }
+      }));
+      
+      const car = filteredLiveCars.find(c => c.id === latestBid.bidCarId || c.bidCarId === latestBid.bidCarId);
+      if (car && latestBid.userId !== storedUserId) {
+        showNotification(car, 'outbid');
+      }
+    }
+  }, [bidUpdates, filteredLiveCars, storedUserId, showNotification]);
+
   useEffect(() => {
     if (Object.keys(carAuctionTimes).length === 0) return;
     if (countdownInterval.current) clearInterval(countdownInterval.current);
@@ -301,26 +322,41 @@ const HomeScreen: React.FC = () => {
   const userId = routeParams?.userId || storedUserId;
   const userInfo = routeParams?.userInfo;
 
+  // === CONNECTION LOGIC (UPDATED) ===
   useEffect(() => {
-    if (token && connectionStatus === 'disconnected') connectWebSocket(token);
-    if (
-      isConnected &&
-      connectionStatus === 'connected' &&
-      liveCars.length === 0
-    ) {
-      setTimeout(getLiveCars, 1000);
+    if (token && connectionStatus === 'disconnected') {
+      console.log('🔌 Initiating WebSocket connection from HomeScreen...');
+      connectWebSocket(token);
     }
-  }, [token, connectionStatus, isConnected, liveCars.length]);
+  }, [token, connectionStatus]);
 
   useEffect(() => {
-    if (connectionStatus === 'connected' || connectionStatus === 'error') {
+    if (isConnected && connectionStatus === 'connected') {
+      console.log('✅ WebSocket connected in HomeScreen, fetching live cars...');
+      setTimeout(() => {
+        getLiveCars();
+      }, 1000);
+    }
+  }, [isConnected, connectionStatus]);
+
+  useEffect(() => {
+    if (connectionStatus === 'connected') {
       setIsLoading(false);
     } else if (connectionStatus === 'connecting') {
       setIsLoading(true);
+    } else if (connectionStatus === 'error' || connectionStatus === 'failed') {
+      setIsLoading(false);
     }
   }, [connectionStatus]);
 
-  // === PRICE POLLING ===
+  useEffect(() => {
+    console.log(`📊 LiveCars updated from WebSocket: ${liveCars.length} cars`);
+    if (liveCars.length > 0) {
+      setIsLoading(false);
+    }
+  }, [liveCars]);
+
+  // === PRICE POLLING (FALLBACK) ===
   useEffect(() => {
     if (filteredLiveCars.length > 0) {
       const interval = setInterval(() => {
@@ -354,7 +390,8 @@ const HomeScreen: React.FC = () => {
     bidCarId: string,
   ): Promise<LivePriceData | null> => {
     try {
-      const livePriceUrl = `https://caryanamindia.prodchunca.in.net/Bid/getliveValue?bidCarId=${bidCarId}`;
+      // const livePriceUrl = `https://caryanamindia.prodchunca.in.net/Bid/getliveValue?bidCarId=${bidCarId}`;
+        const livePriceUrl = `http://192.168.1.26:8086/Bid/getliveValue?bidCarId=${bidCarId}`;
       const response = await fetch(livePriceUrl);
       const data = await response.json();
       const price = data?.object?.price ?? 0;
@@ -386,7 +423,8 @@ const HomeScreen: React.FC = () => {
     bidCarId: string,
   ) => {
     try {
-      const imageUrl = `https://caryanamindia.prodchunca.in.net/uploadFileBidCar/getByBidCarID?beadingCarId=${beadingCarId}`;
+      // const imageUrl = `https://caryanamindia.prodchunca.in.net/uploadFileBidCar/getByBidCarID?beadingCarId=${beadingCarId}`;
+      const imageUrl = `http://192.168.1.26:8086/uploadFileBidCar/getByBidCarID?beadingCarId=${beadingCarId}`;
       const imageResponse = await fetch(imageUrl);
       const imageText = await imageResponse.text();
       let imageDataArray: any[] = [];
@@ -407,7 +445,9 @@ const HomeScreen: React.FC = () => {
             item.subtype?.toLowerCase() === 'coverimage') &&
           String(item.beadingCarId) === String(beadingCarId),
       );
-      const carIdUrl = `https://caryanamindia.prodchunca.in.net/BeadingCarController/getByBidCarId/${bidCarId}`;
+      // const carIdUrl = `https://caryanamindia.prodchunca.in.net/BeadingCarController/getByBidCarId/${bidCarId}`;
+            const carIdUrl = `http://192.168.1.26:8086/BeadingCarController/getByBidCarId/${bidCarId}`;
+
       const carIdResponse = await fetch(carIdUrl);
       const carIdText = await carIdResponse.text();
       let carIdData: any = null;
@@ -538,7 +578,8 @@ const HomeScreen: React.FC = () => {
         amount: bidValue,
       };
 
-      const bidUrl = `https://caryanamindia.prodchunca.in.net/Bid/placeBid?bidCarId=${selectedCar.bidCarId}`;
+      // const bidUrl = `https://caryanamindia.prodchunca.in.net/Bid/placeBid?bidCarId=${selectedCar.bidCarId}`;
+      const bidUrl = `http://192.168.1.26:8086/Bid/placeBid?bidCarId=${selectedCar.bidCarId}`;
       const response = await fetch(bidUrl, {
         method: 'POST',
         headers: {
@@ -1084,34 +1125,41 @@ const HomeScreen: React.FC = () => {
       {/* CAR DETAILS MODAL */}
       {renderCarDetailsModal()}
 
-      {/* LOW BALANCE WARNING */}
-      {showLowBalanceWarning && (
-        <View style={styles.warningFixedContainer}>
-          <View style={styles.warningIconText}>
-            <MaterialCommunityIcons
-              name="wallet-outline"
-              size={26}
-              color="#fff"
-              style={{marginRight: 10}}
-            />
-            <View style={{flex: 1}}>
-              <Text style={styles.warningTitle}>Low Account Balance</Text>
-              <Text style={styles.warningText}>
-                Account balance below ₹10,000. Deposit to continue bidding.
-              </Text>
-            </View>
-          </View>
-          <TouchableOpacity
-            onPress={() => setShowLowBalanceWarning(false)}
-            style={styles.closeWarningButton}
-            activeOpacity={0.7}>
-            <Ionicons name="close" size={22} color="#fff" />
-          </TouchableOpacity>
-        </View>
-      )}
-    </SafeAreaView>
-  );
+      {/* 
+  LOW BALANCE WARNING — temporarily commented out
+  This section shows a warning banner if the user's balance is low.
+  To enable it again, just remove the outer comment.
+*/}
+
+{/*
+{showLowBalanceWarning && (
+  <View style={styles.warningFixedContainer}>
+    <View style={styles.warningIconText}>
+      <MaterialCommunityIcons
+        name="wallet-outline"
+        size={26}
+        color="#fff"
+        style={{marginRight: 10}}
+      />
+      <View style={{flex: 1}}>
+        <Text style={styles.warningTitle}>Low Account Balance</Text>
+        <Text style={styles.warningText}>
+          Account balance below ₹10,000. Deposit to continue bidding.
+        </Text>
+      </View>
+    </View>
+    <TouchableOpacity
+      onPress={() => setShowLowBalanceWarning(false)}
+      style={styles.closeWarningButton}
+      activeOpacity={0.7}>
+      <Ionicons name="close" size={22} color="#fff" />
+    </TouchableOpacity>
+  </View>
+)}
+*/}
+
+</SafeAreaView>
+);
 };
 
 export default HomeScreen;
-    
